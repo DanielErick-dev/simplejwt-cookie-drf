@@ -1,13 +1,33 @@
 from decouple import config
+from django.conf import settings
 from django.contrib.auth import authenticate
 from rest_framework import status
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
 SECURE_COOKIE = config('DJANGO_ENV', default='development').upper() == 'PRODUCTION'
+
+ACCESS_TOKEN_AGE = int(settings.SIMPLE_JWT['ACCESS_TOKEN_LIFETIME'].total_seconds())
+REFRESH_TOKEN_AGE = int(settings.SIMPLE_JWT['REFRESH_TOKEN_LIFETIME'].total_seconds())
+
+
+def set_auth_cookie(response, key, value, max_age):
+    response.set_cookie(
+        key=key,
+        value=value,
+        httponly=True,
+        secure=SECURE_COOKIE,
+        samesite='Lax',
+        max_age=max_age,
+        path='/',
+    )
+
+
+def delete_auth_cookie(response, key):
+    response.delete_cookie(key, path='/', samesite='Lax')
 
 
 class CookieLoginView(APIView):
@@ -26,24 +46,8 @@ class CookieLoginView(APIView):
 
         refresh = RefreshToken.for_user(user)
         response = Response({'detail': 'Login realizado com sucesso'})
-        response.set_cookie(
-            key='access_token',
-            value=str(refresh.access_token),
-            httponly=True,
-            secure=SECURE_COOKIE,
-            samesite='Lax',
-            max_age=60 * 60,       # 1 hora
-            path='/',
-        )
-        response.set_cookie(
-            key='refresh_token',
-            value=str(refresh),
-            httponly=True,
-            secure=SECURE_COOKIE,
-            samesite='Lax',
-            max_age=60 * 60 * 24,  # 24 horas
-            path='/',
-        )
+        set_auth_cookie(response, 'access_token', str(refresh.access_token), ACCESS_TOKEN_AGE)
+        set_auth_cookie(response, 'refresh_token', str(refresh), REFRESH_TOKEN_AGE)
         return response
 
 
@@ -59,7 +63,6 @@ class CookieTokenRefreshView(APIView):
             )
         try:
             refresh = RefreshToken(refresh_token)
-            new_access = str(refresh.access_token)
         except TokenError:
             return Response(
                 {'detail': 'Refresh token inválido ou expirado'},
@@ -67,20 +70,12 @@ class CookieTokenRefreshView(APIView):
             )
 
         response = Response({'detail': 'Token renovado'})
-        response.set_cookie(
-            key='access_token',
-            value=new_access,
-            httponly=True,
-            secure=SECURE_COOKIE,
-            samesite='Lax',
-            max_age=60 * 60,
-            path='/',
-        )
+        set_auth_cookie(response, 'access_token', str(refresh.access_token), ACCESS_TOKEN_AGE)
         return response
 
 
 class LogoutView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AllowAny]
 
     def post(self, request):
         refresh_token = request.COOKIES.get('refresh_token')
@@ -92,6 +87,6 @@ class LogoutView(APIView):
                 pass
 
         response = Response({'detail': 'Logout realizado com sucesso'})
-        response.delete_cookie('access_token', path='/')
-        response.delete_cookie('refresh_token', path='/')
+        delete_auth_cookie(response, 'access_token')
+        delete_auth_cookie(response, 'refresh_token')
         return response
